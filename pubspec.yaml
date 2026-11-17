@@ -49,6 +49,9 @@ dependencies:
   # OS media session: lock-screen, notification and headset/Bluetooth transport
   # controls (play/pause, next/previous) wired to the playback controller.
   audio_service: ^0.18.15
+  # Audio focus as a music app: ducks under notifications, pauses for calls
+  # and when headphones are unplugged.
+  audio_session: ^0.1.25
 
   # State management. Providers replace the old PlayerController ChangeNotifier.
   flutter_riverpod: ^2.6.1

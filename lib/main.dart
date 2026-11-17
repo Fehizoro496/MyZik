@@ -1,4 +1,5 @@
 import 'package:audio_service/audio_service.dart';
+import 'package:audio_session/audio_session.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -50,6 +51,11 @@ void main() async {
   if (!kIsWeb &&
       (defaultTargetPlatform == TargetPlatform.android ||
           defaultTargetPlatform == TargetPlatform.iOS)) {
+    // Tells the OS this is music, so just_audio holds the audio focus the
+    // way a music app should instead of losing it for good to a notification.
+    await (await AudioSession.instance).configure(
+      const AudioSessionConfiguration.music(),
+    );
     audioHandler = await AudioService.init<MyZikAudioHandler>(
       builder: MyZikAudioHandler.new,
       config: const AudioServiceConfig(
