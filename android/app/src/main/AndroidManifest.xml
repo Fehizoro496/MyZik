@@ -25,6 +25,9 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Asks to be left out of battery optimization, so the OS (One UI in
+         particular) doesn't kill playback in the background. -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <!-- Progress notifications for background downloads (Android 13+, asked
          on the first download). -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
