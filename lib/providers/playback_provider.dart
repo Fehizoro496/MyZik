@@ -153,6 +153,7 @@ class PlaybackNotifier extends Notifier<PlaybackState> {
       if (d != null) state = state.copyWith(duration: d);
     });
     _player.currentIndexStream.listen(_onPlayerIndex);
+    _player.playbackEventStream.listen(_onPlaybackEvent, onError: (_) {});
     _player.processingStateStream.listen((s) {
       if (s == ProcessingState.ready) _failedInARow = 0;
       // An unreadable track leaves the player idle. Reacting to the idle state
@@ -632,15 +633,21 @@ class PlaybackNotifier extends Notifier<PlaybackState> {
     _persistPosition();
   }
 
-  /// Mirror a state change out to the OS media session: transport state every
-  /// time, now-playing metadata only when the track actually changes.
+  /// Mirror a state change out to the OS media session: transport state when
+  /// it changes, now-playing metadata only when the track actually changes.
+  ///
+  /// Position ticks (every ~200 ms) are not sent: the session extrapolates the
+  /// position from the last one and the speed, and pushing each tick through
+  /// the platform channel kept the app busy in the background, enough for
+  /// Android to kill it for excessive CPU use. Seeks reach the session through
+  /// [_onPlaybackEvent].
   void _broadcast(PlaybackState? previous, PlaybackState next) {
     final handler = ref.read(audioHandlerProvider);
-    handler.broadcast(
-      playing: next.playing,
-      position: next.position,
-      bufferedPosition: next.position,
-    );
+    if (previous == null ||
+        previous.playing != next.playing ||
+        !identical(previous.current, next.current)) {
+      _broadcastTransport();
+    }
     final song = next.current;
     final previousSong = previous?.current;
     final changed =
@@ -661,6 +668,23 @@ class PlaybackNotifier extends Notifier<PlaybackState> {
       // a network artwork URI that audio_service can publish directly.
       if (song.artworkUrl == null) _publishArtwork(song);
     }
+  }
+
+  /// Publish the playing state and the player's live position to the session.
+  void _broadcastTransport() {
+    ref
+        .read(audioHandlerProvider)
+        .broadcast(
+          playing: state.playing,
+          position: _player.position,
+          bufferedPosition: _player.bufferedPosition,
+        );
+  }
+
+  /// The player reports a change of its own (seek, buffering, next track),
+  /// not a position tick: re-anchor the session's position on it.
+  void _onPlaybackEvent(PlaybackEvent event) {
+    if (state.current != null) _broadcastTransport();
   }
 
   /// Stage the current track's cover art to a temp file and re-publish the
