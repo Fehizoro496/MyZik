@@ -680,7 +680,8 @@ class SegmentedTabs extends StatelessWidget {
 /// row opens the "add to playlist" sheet unless [onLongPress] overrides it. The
 /// trailing button is the ⋮ track menu (song details, add to playlist, like) by
 /// default; pass [trailing] to replace it (e.g. a playlist's remove menu).
-class TrackRow extends ConsumerWidget {
+/// The row stays highlighted while the menu its long press opened is shown.
+class TrackRow extends ConsumerStatefulWidget {
   const TrackRow({
     super.key,
     required this.song,
@@ -700,51 +701,111 @@ class TrackRow extends ConsumerWidget {
   final Widget? leading;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<TrackRow> createState() => _TrackRowState();
+}
+
+class _TrackRowState extends ConsumerState<TrackRow> {
+  bool _menuOpen = false;
+
+  void _setMenuOpen(bool open) {
+    if (mounted) setState(() => _menuOpen = open);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final song = widget.song;
     // The track playing stands out in any list it shows up in.
     final playing = ref.watch(
       playbackProvider.select((p) => p.current?.id == song.id),
     );
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
-      onTap: onTap,
-      onLongPress: onLongPress ?? () => showAddToPlaylistSheet(context, song),
-      child: Row(
-        children: [
-          leading ?? SongArtwork(song: song),
-          const SizedBox(width: 14),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  song.title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: playing ? AppColors.playing : AppColors.white,
-                    fontSize: 16,
-                    fontWeight: FontWeight.w700,
-                  ),
+      onTap: widget.onTap,
+      onLongPress:
+          widget.onLongPress ??
+          () {
+            _setMenuOpen(true);
+            openMenu(
+              song,
+              context,
+              ref,
+              onMenuClosed: () => _setMenuOpen(false),
+            );
+          },
+      // Centered at its natural height so the highlight hugs the content even
+      // when the list forces a taller slot (itemExtent).
+      child: Align(
+        alignment: AlignmentDirectional.centerStart,
+        child: _buildHighlightedRow(song, playing),
+      ),
+    );
+  }
+
+  Widget _buildHighlightedRow(Song song, bool playing) {
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        // Highlight bleeding slightly past the row so it frames the content
+        // without shifting its layout.
+        Positioned(
+          left: -8,
+          right: -8,
+          top: -6,
+          bottom: -6,
+          child: IgnorePointer(
+            child: AnimatedOpacity(
+              opacity: _menuOpen ? 1 : 0,
+              duration: const Duration(milliseconds: 160),
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: AppColors.whiteAlpha(0.08),
+                  borderRadius: BorderRadius.circular(12),
                 ),
-                const SizedBox(height: 3),
-                Text(
-                  '${song.artist} · ${song.durationLabel}',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: AppColors.whiteAlpha(0.5),
-                    fontSize: 13,
-                  ),
-                ),
-              ],
+              ),
             ),
           ),
-          const SizedBox(width: 12),
-          trailing ?? _TrackMenuButton(song: song),
-        ],
-      ),
+        ),
+        _buildRow(song, playing),
+      ],
+    );
+  }
+
+  Widget _buildRow(Song song, bool playing) {
+    return Row(
+      children: [
+        widget.leading ?? SongArtwork(song: song),
+        const SizedBox(width: 14),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                song.title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: playing ? AppColors.playing : AppColors.white,
+                  fontSize: 16,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 3),
+              Text(
+                '${song.artist} · ${song.durationLabel}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: AppColors.whiteAlpha(0.5),
+                  fontSize: 13,
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(width: 12),
+        widget.trailing ?? _TrackMenuButton(song: song),
+      ],
     );
   }
 }
@@ -802,7 +863,7 @@ class _TrackMenuButton extends ConsumerWidget {
     return Builder(
       builder: (buttonContext) => GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onTap: () => _openMenu(buttonContext, ref),
+        onTap: () => openMenu(song, buttonContext, ref),
         child: Icon(
           AppIcons.moreVert,
           size: 20,
@@ -811,55 +872,67 @@ class _TrackMenuButton extends ConsumerWidget {
       ),
     );
   }
+}
 
-  Future<void> _openMenu(BuildContext buttonContext, WidgetRef ref) async {
-    final liked = ref.read(isLikedProvider(song.songKey));
-    final deletable = canDeleteSong(ref, song);
-    final selected = await showPopoverMenu<String>(buttonContext, [
-      ...queueMenuItems,
+/// Opens [song]'s track menu; [onMenuClosed] runs as soon as the menu is
+/// dismissed, before the picked action is handled.
+Future<void> openMenu(
+  Song song,
+  BuildContext buttonContext,
+  WidgetRef ref, {
+  VoidCallback? onMenuClosed,
+}) async {
+  final liked = ref.read(isLikedProvider(song.songKey));
+  final deletable = canDeleteSong(ref, song);
+  final selected = await showPopoverMenu<String>(buttonContext, [
+    ...queueMenuItems,
+    const PopupMenuItem(
+      value: 'details',
+      child: PopoverMenuRow(icon: AppIcons.info, label: 'Song details'),
+    ),
+    const PopupMenuItem(
+      value: 'add',
+      child: PopoverMenuRow(
+        icon: AppIcons.playlistAdd,
+        label: 'Add to playlist',
+      ),
+    ),
+    PopupMenuItem(
+      value: 'like',
+      child: PopoverMenuRow(
+        icon: liked ? AppIcons.heartFilled : AppIcons.heart,
+        label: liked ? 'Remove from liked' : 'Add to liked',
+      ),
+    ),
+    if (deletable)
       const PopupMenuItem(
-        value: 'details',
-        child: PopoverMenuRow(icon: AppIcons.info, label: 'Song details'),
-      ),
-      const PopupMenuItem(
-        value: 'add',
+        value: 'delete',
         child: PopoverMenuRow(
-          icon: AppIcons.playlistAdd,
-          label: 'Add to playlist',
+          icon: AppIcons.delete,
+          label: 'Delete',
+          color: Colors.red,
         ),
       ),
-      PopupMenuItem(
-        value: 'like',
-        child: PopoverMenuRow(
-          icon: liked ? AppIcons.heartFilled : AppIcons.heart,
-          label: liked ? 'Remove from liked' : 'Add to liked',
-        ),
-      ),
-      if (deletable)
-        const PopupMenuItem(
-          value: 'delete',
-          child: PopoverMenuRow(icon: AppIcons.delete, label: 'Delete'),
-        ),
-    ]);
-    if (buttonContext.mounted &&
-        handleQueueMenuChoice(buttonContext, ref, song, selected)) {
-      return;
-    }
-    switch (selected) {
-      case 'details':
-        ref.read(selectedSongProvider.notifier).state = song;
-        ref.read(navigationProvider.notifier).goTo(AppScreen.songDetail);
-      case 'add':
-        if (buttonContext.mounted) {
-          showAddToPlaylistSheet(buttonContext, song);
-        }
-      case 'like':
-        ref.read(likedProvider.notifier).toggle(song);
-      case 'delete':
-        if (buttonContext.mounted) {
-          await confirmDeleteSong(buttonContext, ref, song);
-        }
-    }
+  ]);
+  onMenuClosed?.call();
+  if (buttonContext.mounted &&
+      handleQueueMenuChoice(buttonContext, ref, song, selected)) {
+    return;
+  }
+  switch (selected) {
+    case 'details':
+      ref.read(selectedSongProvider.notifier).state = song;
+      ref.read(navigationProvider.notifier).goTo(AppScreen.songDetail);
+    case 'add':
+      if (buttonContext.mounted) {
+        showAddToPlaylistSheet(buttonContext, song);
+      }
+    case 'like':
+      ref.read(likedProvider.notifier).toggle(song);
+    case 'delete':
+      if (buttonContext.mounted) {
+        await confirmDeleteSong(buttonContext, ref, song);
+      }
   }
 }
 
@@ -1226,7 +1299,8 @@ class MiniPlayer extends ConsumerWidget {
 
 /// Shows a dark popover menu anchored on the tapped button ([buttonContext] is
 /// the button's own context, used to position it) and returns the picked value.
-/// Opens below the button, or above it when there isn't room below.
+/// Opens below the button, or above it when there isn't room below, always
+/// aligned on the right side of the screen.
 Future<T?> showPopoverMenu<T>(
   BuildContext buttonContext,
   List<PopupMenuEntry<T>> items,
@@ -1244,52 +1318,175 @@ Future<T?> showPopoverMenu<T>(
   // Menu height is estimated from the item count to decide which way to open.
   final menuHeight = items.length * kMinInteractiveDimension + 16;
   final roomBelow = overlay.size.height - bottomRight.dy - gap;
-  final top = roomBelow < menuHeight
-      ? topLeft.dy -
-            gap -
-            menuHeight // above the button
-      : bottomRight.dy + gap; // below the button
-  final position = RelativeRect.fromLTRB(
-    topLeft.dx,
-    top,
-    overlay.size.width - bottomRight.dx,
-    overlay.size.height - top,
-  );
-  return showMenu<T>(
-    context: buttonContext,
-    position: position,
-    color: const Color(0xFF1B1B24),
-    elevation: 12,
-    shape: RoundedRectangleBorder(
-      borderRadius: BorderRadius.circular(16),
-      side: BorderSide(color: AppColors.whiteAlpha(0.08)),
+  final opensDown = roomBelow >= menuHeight;
+  final navigator = Navigator.of(buttonContext);
+  return navigator.push(
+    _PopoverMenuRoute<T>(
+      items: items,
+      top: opensDown ? bottomRight.dy + gap : null,
+      bottom: opensDown ? null : overlay.size.height - topLeft.dy + gap,
+      capturedThemes: InheritedTheme.capture(
+        from: buttonContext,
+        to: navigator.context,
+      ),
     ),
-    items: items,
   );
+}
+
+/// Route behind [showPopoverMenu]: the menu is pinned to the right side of the
+/// screen and pops in with a fade + slide + zoom from its anchored corner
+/// (instead of [showMenu]'s height reveal), and pops out the same way.
+class _PopoverMenuRoute<T> extends PopupRoute<T> {
+  _PopoverMenuRoute({
+    required this.items,
+    required this.top,
+    required this.bottom,
+    required this.capturedThemes,
+  });
+
+  final List<PopupMenuEntry<T>> items;
+
+  /// Exactly one of [top] (opens below the button) or [bottom] (opens above
+  /// it) is set, in overlay coordinates.
+  final double? top;
+  final double? bottom;
+  final CapturedThemes capturedThemes;
+
+  static const _rightMargin = 16.0;
+  static const _edgeMargin = 8.0;
+
+  @override
+  Color? get barrierColor => null;
+
+  @override
+  bool get barrierDismissible => true;
+
+  @override
+  String? get barrierLabel => 'Dismiss menu';
+
+  @override
+  Duration get transitionDuration => const Duration(milliseconds: 220);
+
+  @override
+  Duration get reverseTransitionDuration => const Duration(milliseconds: 160);
+
+  @override
+  Widget buildPage(
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+  ) {
+    final opensDown = top != null;
+    final media = MediaQuery.of(context);
+    final maxHeight = opensDown
+        ? media.size.height - top! - media.padding.bottom - _edgeMargin
+        : media.size.height - bottom! - media.padding.top - _edgeMargin;
+
+    final curved = CurvedAnimation(
+      parent: animation,
+      curve: Curves.easeOutCubic,
+      reverseCurve: Curves.easeInCubic,
+    );
+
+    // Frosted glass: blurs what's behind the menu under a translucent tint.
+    final borderRadius = BorderRadius.circular(16);
+    final menu = ClipRRect(
+      borderRadius: borderRadius,
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
+        child: Material(
+          color: const Color.fromRGBO(27, 27, 36, 0.6),
+          shape: RoundedRectangleBorder(
+            borderRadius: borderRadius,
+            side: BorderSide(color: AppColors.whiteAlpha(0.1)),
+          ),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              minWidth: 112,
+              maxWidth: 280,
+              maxHeight: maxHeight,
+            ),
+            child: IntrinsicWidth(
+              stepWidth: 56,
+              // PopupMenuItems assert they sit under a menu semantics role,
+              // which showMenu normally provides.
+              child: Semantics(
+                role: SemanticsRole.menu,
+                scopesRoute: true,
+                namesRoute: true,
+                explicitChildNodes: true,
+                label: 'Menu',
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  child: ListBody(children: items),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    return Stack(
+      children: [
+        Positioned(
+          right: _rightMargin,
+          top: top,
+          bottom: bottom,
+          child: FadeTransition(
+            opacity: curved,
+            child: SlideTransition(
+              position: Tween(
+                begin: Offset(0, opensDown ? -0.06 : 0.06),
+                end: Offset.zero,
+              ).animate(curved),
+              child: ScaleTransition(
+                scale: Tween(begin: 0.85, end: 1.0).animate(curved),
+                alignment: opensDown
+                    ? Alignment.topRight
+                    : Alignment.bottomRight,
+                child: capturedThemes.wrap(menu),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
 }
 
 /// One row of a [showPopoverMenu]: an icon + label, styled for the dark menu
 /// surface.
 class PopoverMenuRow extends StatelessWidget {
-  const PopoverMenuRow({super.key, required this.icon, required this.label});
+  const PopoverMenuRow({
+    super.key,
+    required this.icon,
+    required this.label,
+    this.color,
+  });
 
   final IconData icon;
   final String label;
+  final Color? color;
 
   @override
   Widget build(BuildContext context) {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Icon(icon, size: 20, color: AppColors.whiteAlpha(0.85)),
+        Icon(
+          icon,
+          size: 20,
+          color: color?.withOpacity(0.85) ?? AppColors.whiteAlpha(0.85),
+        ),
         const SizedBox(width: 14),
         Flexible(
           child: Text(
             label,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              color: AppColors.white,
+            style: TextStyle(
+              color: color?.withOpacity(0.85) ?? AppColors.whiteAlpha(0.85),
               fontSize: 14.5,
               fontWeight: FontWeight.w600,
             ),
