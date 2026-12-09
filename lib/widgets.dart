@@ -832,21 +832,13 @@ bool handleQueueMenuChoice(
   String? choice,
 ) {
   final playback = ref.read(playbackProvider.notifier);
-  final String message;
   switch (choice) {
     case 'playNext':
       playback.playNext(song);
-      message = '"${song.title}" will play next';
     case 'addToQueue':
       playback.addToQueue(song);
-      message = '"${song.title}" added to the queue';
     default:
       return false;
-  }
-  if (context.mounted) {
-    ScaffoldMessenger.maybeOf(context)
-      ?..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(message)));
   }
   return true;
 }
