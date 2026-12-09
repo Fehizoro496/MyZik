@@ -3,7 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../data/youtube_repository.dart';
 
 final youtubeRepositoryProvider = Provider<YouTubeRepository>((ref) {
-  final repository = YoutubeExplodeRepository();
+  final repository = YouTubeRepositoryImpl();
   ref.onDispose(repository.close);
   return repository;
 });

@@ -1,3 +1,6 @@
+import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
+import 'package:pretty_dio_logger/pretty_dio_logger.dart';
 import 'package:youtube_explode_dart/youtube_explode_dart.dart';
 
 /// User agent of [_visionOsClient]. The player sends it when fetching the
@@ -71,30 +74,138 @@ abstract class YouTubeRepository {
   void close();
 }
 
-class YoutubeExplodeRepository implements YouTubeRepository {
-  YoutubeExplodeRepository({YoutubeExplode? client})
-    : _client = client ?? YoutubeExplode();
+/// Searches through YouTube's InnerTube API with Dio and resolves audio
+/// streams with youtube_explode_dart.
+class YouTubeRepositoryImpl implements YouTubeRepository {
+  YouTubeRepositoryImpl({YoutubeExplode? client, Dio? dio})
+    : _client = client ?? YoutubeExplode(),
+      _dio = dio ?? _createDio();
 
   final YoutubeExplode _client;
+  final Dio _dio;
+
+  static const _searchUrl =
+      'https://www.youtube.com/youtubei/v1/search?prettyPrint=false';
+
+  /// Search filter "Type: Video", so channels, playlists and shorts shelves
+  /// are left out.
+  static const _videosOnlyParams = 'EgIQAQ==';
+
+  static Dio _createDio() {
+    final dio = Dio(
+      BaseOptions(
+        connectTimeout: const Duration(seconds: 10),
+        receiveTimeout: const Duration(seconds: 15),
+        headers: {'User-Agent': youtubeStreamUserAgent},
+        contentType: Headers.jsonContentType,
+        responseType: ResponseType.json,
+      ),
+    );
+    if (kDebugMode) {
+      dio.interceptors.add(
+        PrettyDioLogger(
+          requestBody: true,
+          // Search responses are several hundred KB of renderer JSON.
+          responseBody: true,
+          compact: true,
+        ),
+      );
+    }
+    return dio;
+  }
 
   @override
   Future<List<YouTubeTrack>> search(String query, {int limit = 20}) async {
     final normalized = query.trim();
     if (normalized.isEmpty) return const [];
 
-    final videos = await _client.search.search(normalized);
-    return videos
-        .take(limit)
-        .map(
-          (video) => YouTubeTrack(
-            videoId: video.id.value,
-            title: video.title,
-            artist: video.author,
-            duration: video.duration ?? Duration.zero,
-            thumbnailUrl: video.thumbnails.highResUrl,
+    final response = await _dio.post<Map<String, dynamic>>(
+      _searchUrl,
+      data: {
+        'context': {
+          'client': {
+            'clientName': 'WEB',
+            'clientVersion': '2.20241126.01.00',
+            'hl': 'en',
+            'gl': 'US',
+          },
+        },
+        'query': normalized,
+        'params': _videosOnlyParams,
+      },
+    );
+    return parseSearchResults(response.data ?? const {}, limit: limit);
+  }
+
+  /// Extracts the video results of an InnerTube search response.
+  @visibleForTesting
+  static List<YouTubeTrack> parseSearchResults(
+    Map<String, dynamic> json, {
+    int limit = 20,
+  }) {
+    final sections =
+        _at(json, [
+              'contents',
+              'twoColumnSearchResultsRenderer',
+              'primaryContents',
+              'sectionListRenderer',
+              'contents',
+            ])
+            as List? ??
+        const [];
+    final tracks = <YouTubeTrack>[];
+    for (final section in sections) {
+      final items =
+          _at(section, ['itemSectionRenderer', 'contents']) as List? ??
+          const [];
+      for (final item in items) {
+        final video = _at(item, ['videoRenderer']);
+        if (video is! Map) continue;
+        final videoId = video['videoId'];
+        if (videoId is! String) continue;
+        tracks.add(
+          YouTubeTrack(
+            videoId: videoId,
+            title: _text(video['title']),
+            artist: _text(video['ownerText'] ?? video['longBylineText']),
+            duration: _parseDuration(_text(video['lengthText'])),
+            thumbnailUrl: 'https://i.ytimg.com/vi/$videoId/hqdefault.jpg',
           ),
-        )
-        .toList(growable: false);
+        );
+        if (tracks.length >= limit) return tracks;
+      }
+    }
+    return tracks;
+  }
+
+  static Object? _at(Object? node, List<String> path) {
+    var current = node;
+    for (final key in path) {
+      if (current is! Map) return null;
+      current = current[key];
+    }
+    return current;
+  }
+
+  /// Text of an InnerTube `{simpleText}` or `{runs: [{text}]}` node.
+  static String _text(Object? node) {
+    if (node is! Map) return '';
+    final simple = node['simpleText'];
+    if (simple is String) return simple;
+    final runs = node['runs'];
+    if (runs is! List) return '';
+    return runs.map((run) => run is Map ? run['text'] ?? '' : '').join();
+  }
+
+  /// Parses "3:45" or "1:02:03"; live streams have no length.
+  static Duration _parseDuration(String label) {
+    final parts = label.split(':').map(int.tryParse).toList();
+    if (parts.isEmpty || parts.contains(null)) return Duration.zero;
+    var seconds = 0;
+    for (final part in parts) {
+      seconds = seconds * 60 + part!;
+    }
+    return Duration(seconds: seconds);
   }
 
   @override
@@ -128,5 +239,8 @@ class YoutubeExplodeRepository implements YouTubeRepository {
   }
 
   @override
-  void close() => _client.close();
+  void close() {
+    _client.close();
+    _dio.close();
+  }
 }
