@@ -4,8 +4,10 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../data/acoustid_repository.dart';
 import '../icons.dart';
 import '../models.dart';
+import '../providers/acoustid_provider.dart';
 import '../providers/library_provider.dart';
 import '../providers/navigation_provider.dart';
 import '../providers/song_detail_provider.dart';
@@ -13,6 +15,7 @@ import '../providers/song_tags_provider.dart';
 import '../theme.dart';
 import '../widgets.dart';
 import 'song_detail_screen.dart';
+import 'tag_matches_sheet.dart';
 
 /// Asks for a picture to use as a cover. Null when cancelled or unreadable.
 Future<Uint8List?> pickCoverImage() async {
@@ -65,6 +68,9 @@ class _EditSongFormState extends ConsumerState<_EditSongForm> {
   bool _removeCover = false;
   bool _saving = false;
 
+  /// Whether the song is being looked up on AcoustID.
+  bool _identifying = false;
+
   @override
   void dispose() {
     _title.dispose();
@@ -87,6 +93,40 @@ class _EditSongFormState extends ConsumerState<_EditSongForm> {
     if (bytes == null || !mounted) return;
     setState(() {
       _pickedCover = bytes;
+      _removeCover = false;
+    });
+  }
+
+  /// Looks the song up on AcoustID from its audio and offers the
+  /// recordings found; the one picked fills the fields and the cover.
+  Future<void> _identify() async {
+    if (_identifying) return;
+    setState(() => _identifying = true);
+    final repository = ref.read(acoustIdRepositoryProvider);
+    var matches = const <TagMatch>[];
+    String? error;
+    try {
+      matches = await repository.identify(widget.song);
+    } on TagLookupException catch (e) {
+      error = e.message;
+    }
+    if (!mounted) return;
+    setState(() => _identifying = false);
+    final match = await showTagMatchesSheet(
+      context,
+      matches: matches,
+      error: error,
+    );
+    if (match == null || !mounted) return;
+    setState(() {
+      _title.text = match.title;
+      _artist.text = match.artist;
+      _album.text = match.album ?? '';
+    });
+    final cover = await repository.cover(match);
+    if (cover == null || !mounted) return;
+    setState(() {
+      _pickedCover = cover;
       _removeCover = false;
     });
   }
@@ -129,6 +169,7 @@ class _EditSongFormState extends ConsumerState<_EditSongForm> {
         : null;
     final coverSong = fileSong ?? song;
     final picked = _pickedCover;
+    final canIdentify = ref.watch(acoustIdRepositoryProvider).canIdentify(song);
     return Stack(
       children: [
         Positioned.fill(
@@ -157,14 +198,28 @@ class _EditSongFormState extends ConsumerState<_EditSongForm> {
                       ),
                     ),
                     // The cover itself (and its pen badge) changes it.
-                    if (_hasPickedCover) ...[
+                    if (_hasPickedCover || canIdentify) ...[
                       const SizedBox(height: 18),
-                      Center(
-                        child: ActionPill(
-                          icon: AppIcons.undo,
-                          label: 'Use file\'s cover',
-                          onTap: _useFileCover,
-                        ),
+                      Wrap(
+                        alignment: WrapAlignment.center,
+                        spacing: 10,
+                        runSpacing: 10,
+                        children: [
+                          if (canIdentify)
+                            ActionPill(
+                              icon: AppIcons.sparkles,
+                              label: _identifying
+                                  ? 'Identifying…'
+                                  : 'Identify song',
+                              onTap: _identifying || _saving ? null : _identify,
+                            ),
+                          if (_hasPickedCover)
+                            ActionPill(
+                              icon: AppIcons.undo,
+                              label: 'Use file\'s cover',
+                              onTap: _useFileCover,
+                            ),
+                        ],
                       ),
                     ],
                     const SizedBox(height: 26),
