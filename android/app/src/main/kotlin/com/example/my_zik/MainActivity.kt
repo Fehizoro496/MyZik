@@ -14,6 +14,7 @@ import io.flutter.plugin.common.MethodChannel
 class MainActivity : AudioServiceActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        AudioDecoderChannel(applicationContext, flutterEngine.dartExecutor.binaryMessenger)
         // Background playback: whether the user restricted the app's battery
         // use (One UI kills restricted apps even while they play), and the app
         // settings page where only the user can lift it.
